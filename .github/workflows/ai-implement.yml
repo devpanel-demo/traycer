@@ -1,0 +1,95 @@
+name: AI Implement from Issue
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+jobs:
+  implement:
+    runs-on: ubuntu-latest
+    # Trigger: issue labeled "ai-task", OR comment "@claude" on an issue
+    if: |
+      (github.event_name == 'issues' && github.event.label.name == 'ai-task') ||
+      (github.event_name == 'issue_comment' &&
+       contains(github.event.comment.body, '@claude') &&
+       github.event.issue.pull_request == null)
+    permissions:
+      id-token: write
+      contents: write
+      pull-requests: write
+      issues: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Run Claude to implement issue
+        uses: anthropics/claude-code-action@beta
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.PAT_TOKEN }}
+          model: claude-sonnet-4-6
+          label_trigger: ai-task
+          trigger_phrase: "@claude"
+          base_branch: develop
+          allowed_tools: "Edit,MultiEdit,Glob,Grep,LS,Read,Write,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git rm:*),Bash(git checkout:*),Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh label list:*)"
+          custom_instructions: |
+            You are a software engineer working on the DevPanel Traycer Docker image repo.
+            Read CLAUDE.md first to understand the project conventions.
+            When implementing an issue:
+            1. Create a new branch named: claude/issue-${{ github.event.issue.number }}-$(date -u +%Y%m%d-%H%M) based on main
+            2. Implement the changes described in the issue, following CLAUDE.md conventions exactly
+            3. Commit with message: "feat: <short description> (closes #${{ github.event.issue.number }})"
+            4. Push the branch
+            5. Create a pull request targeting the develop branch with:
+               - Title: same as issue title
+               - Body: "Closes #${{ github.event.issue.number }}\n\n## Changes\n<describe what you did>"
+               - Label: ai-task
+               - Label: ai-review-round-0
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+
+      - name: Create PR to develop
+        run: |
+          ISSUE_NUM=${{ github.event.issue.number }}
+          ISSUE_TITLE="${{ github.event.issue.title }}"
+
+          # Find branch Claude created for this issue
+          BRANCH=$(git ls-remote --heads origin "claude/issue-${ISSUE_NUM}-*" \
+            | awk '{print $2}' | sed 's|refs/heads/||' | sort -r | head -1)
+
+          if [ -z "$BRANCH" ]; then
+            BRANCH=$(git ls-remote --heads origin "feature/issue-${ISSUE_NUM}" \
+              | awk '{print $2}' | sed 's|refs/heads/||' | head -1)
+          fi
+
+          if [ -z "$BRANCH" ]; then
+            echo "No implementation branch found for issue #${ISSUE_NUM}, skipping PR creation."
+            exit 0
+          fi
+
+          echo "Creating PR from $BRANCH → develop"
+
+          gh pr create \
+            --base develop \
+            --head "$BRANCH" \
+            --title "$ISSUE_TITLE" \
+            --body "Closes #${ISSUE_NUM}
+
+          ## Changes
+          See commits on branch \`$BRANCH\`." \
+            --label "ai-task" \
+            --label "ai-review-round-0" \
+            || echo "PR already exists, skipping."
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}

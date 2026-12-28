@@ -1,0 +1,37 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Claude PR review
+        uses: anthropics/claude-code-action@beta
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          model: claude-sonnet-4-6
+          prompt: |
+            Review this pull request for the DevPanel Traycer Docker image repo.
+            Read CLAUDE.md first.
+            Check for:
+            - Dockerfile best practices and global @traycerai/cli install
+            - No Tailscale; OpenCode (opencode-ai) instead of OpenClaw
+            - CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude
+            - Traycer Host as the default foreground main process via traycer host start
+            - No invented Traycer web UI or fake CLI flags
+            - Persistence of ~/.traycer onto the DevPanel volume
+            - CI workflow correctness, VERSION SemVer rules, and Docker Hub tags for devpanel/traycer
+            - Security issues (running as root unnecessarily, exposed secrets)
+            Post findings as inline PR review comments. Be concise.
